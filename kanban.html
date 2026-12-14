@@ -1,0 +1,914 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#08090a">
+<meta name="color-scheme" content="dark">
+<meta name="darkreader-lock">
+<title>Kanban</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23fbee8c' stroke='%23555' d='M5 5h22v22H5z'/%3E%3C/svg%3E">
+<style>
+/* ---------- Tokens ---------- */
+:root {
+  --note: clamp(104px, 8.4vw, 128px);
+  color-scheme: dark;   /* also stops browser "force dark" modes from recoloring the board */
+  --wall: #08090a;
+  --board: #141517;
+  --chalk: #fff;        /* headings on the board */
+  --ink: #17191d;       /* writing on paper */
+  --muted: #aeb6bf;
+  --line: #a9b0b6;
+  --focus: #6cb0ff;
+  --hand: "Segoe Print", "Bradley Hand", "Chalkboard SE", "Noteworthy", "Comic Neue", "Segoe UI", system-ui, sans-serif;
+  --ui: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--wall); color: var(--chalk); font-family: var(--ui); -webkit-tap-highlight-color: transparent; }
+button { font-family: inherit; }
+button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+[hidden] { display: none !important; }
+
+/* ---------- Room, frame, tray ---------- */
+.room {
+  display: flex; flex-direction: column; align-items: center;
+  height: 100vh; height: 100dvh;
+  padding: clamp(8px, 2vw, 26px) clamp(8px, 2.5vw, 40px) 12px;
+}
+.board {
+  position: relative; display: flex; flex-direction: column;
+  flex: 1; min-height: 0; width: 100%; max-width: 1600px;
+  padding: 12px;
+  border: 1px solid #959ca3; border-radius: 13px;
+  background: linear-gradient(180deg, #f3f5f6 0%, #c6cbd0 40%, #e1e4e7 62%, #b3b9bf 100%);
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.7), 0 2px 3px rgba(30,36,42,.18), 0 16px 32px rgba(30,36,42,.16);
+}
+/* grey plastic corner caps */
+.cap { position: absolute; width: 30px; height: 30px; border: 0 solid #747b83; pointer-events: none; z-index: 6; }
+.cap.tl { top: -1px; left: -1px; border-top-width: 13px; border-left-width: 13px; border-top-left-radius: 14px; }
+.cap.tr { top: -1px; right: -1px; border-top-width: 13px; border-right-width: 13px; border-top-right-radius: 14px; }
+.cap.bl { bottom: -1px; left: -1px; border-bottom-width: 13px; border-left-width: 13px; border-bottom-left-radius: 14px; }
+.cap.br { bottom: -1px; right: -1px; border-bottom-width: 13px; border-right-width: 13px; border-bottom-right-radius: 14px; }
+
+.scroller {
+  flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain;
+  background: var(--board);
+  border: 1px solid var(--line); border-radius: 2px;
+  box-shadow: inset 0 1px 4px rgba(30,36,42,.10);
+}
+
+.tray {
+  position: relative; z-index: 7;
+  width: min(48%, 560px); min-width: 240px; height: 13px; margin-top: -2px;
+  border: 1px solid #969da4; border-radius: 2px 2px 7px 7px;
+  background: linear-gradient(#eef0f2, #aeb4ba);
+}
+.tray i { position: absolute; bottom: 100%; display: block; border-radius: 3px; box-shadow: 0 2px 2px rgba(0,0,0,.22); }
+.marker { width: 86px; height: 11px; background: #24262a; }
+.marker::after { content: ""; position: absolute; inset: 0 0 0 68%; border-radius: 0 3px 3px 0; background: #0e0f11; }
+.marker.red { background: #b9282f; }
+.marker.red::after { background: #8d161d; }
+.marker.a { left: 9%; }
+.marker.b { left: 31%; }
+.eraser { right: 12%; width: 64px; height: 16px; background: #ee6a1f; border: 1px solid #b4500f; }
+.eraser::after { content: ""; position: absolute; inset: -1px -1px -1px auto; width: 15px; border: 1px solid #a9aeb3; border-radius: 0 3px 3px 0; background: #f4f5f5; }
+
+/* ---------- Toolbar ---------- */
+.toolbar {
+  position: absolute; z-index: 5; top: 25px; right: 26px;
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: center;
+}
+.btn {
+  min-height: 36px; padding: 0 13px;
+  border: 1px solid #fff; border-radius: 4px;
+  background: #fff; color: var(--ink);
+  font-size: 14px; font-weight: 600; cursor: pointer;
+}
+.btn:hover { background: #dfe3e7; }
+.btn.quiet { border-color: transparent; background: transparent; color: var(--muted); }
+.btn.quiet:hover { color: #a11d26; border-color: #d9b3b6; background: #fff; }
+.btn:disabled { opacity: .45; cursor: default; }
+.btn.quiet:disabled:hover { color: var(--muted); border-color: transparent; background: transparent; }
+
+[data-color="yellow"] { --paper: #fbef8d; }
+[data-color="blue"]   { --paper: #b5e0f5; }
+[data-color="green"]  { --paper: #caecb2; }
+
+/* ---------- Whiteboard surface ---------- */
+.surface {
+  position: relative; isolation: isolate;
+  display: flex; flex-direction: column;
+  min-width: 960px; height: 100%; min-height: 540px;
+  padding: 0 28px 18px;
+  user-select: none; -webkit-user-select: none;
+  /* one faint glare streak, as on a glossy board */
+  background: linear-gradient(114deg, transparent 57%, rgba(255,255,255,.035) 62%, transparent 69%);
+}
+.title-row {
+  position: sticky; left: 28px; width: var(--title-w, 100%);
+  display: flex; flex: none; align-items: center; justify-content: center;
+  height: 86px; margin: 0;
+}
+.ink svg { display: block; width: auto; fill: none; stroke: var(--chalk); stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; }
+.title-row svg { height: 64px; }
+
+.rule { display: block; flex: none; width: 100%; height: 10px; overflow: visible; }
+.rule path, .divider path { fill: none; stroke: rgba(255,255,255,.75); stroke-width: 2.2; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+
+.columns { position: relative; display: flex; flex: 1; flex-direction: column; }
+.heads, .workspace { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.head { display: flex; align-items: center; justify-content: center; gap: 10px; height: 52px; margin: 0; }
+.head .ink svg { height: 37px; stroke-width: 3.8; }
+.count { min-width: 2ch; font-size: 13px; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
+.workspace { flex: 1; }
+.col { position: relative; transition: background-color .15s; }
+.col.over { background: rgba(255,255,255,.06); }
+.col[data-col="todo"] { touch-action: manipulation; }
+.divider { position: absolute; top: -4px; width: 10px; height: 96%; margin-left: -5px; overflow: visible; pointer-events: none; }
+.divider.one { left: 33.333%; }
+.divider.two { left: 66.667%; }
+.hint { text-wrap: balance; margin: 34px 24px 0; text-align: center; font-family: var(--hand); font-size: 15px; line-height: 1.5; color: var(--muted); }
+
+/* ---------- Sticky notes ---------- */
+.note {
+  position: absolute; top: 0; left: 0;
+  width: var(--note); height: var(--note);
+  outline: none; cursor: grab;
+  touch-action: none; -webkit-touch-callout: none;
+}
+.note.settle { transition: transform .16s ease-out; }
+/* lifted lower edge of the paper */
+.note::before {
+  content: ""; position: absolute; z-index: -1;
+  left: 9px; right: 9px; bottom: 7px; height: 22px;
+  box-shadow: 0 9px 9px rgba(0,0,0,.7);
+  rotate: var(--tilt);
+}
+.paper {
+  position: relative; width: 100%; height: 100%;
+  color-scheme: only light;   /* paper stays as painted, even under a forced dark mode */
+  background: var(--paper);
+  border-radius: 1px 1px 3px 2px;
+  box-shadow: 0 0 1px rgba(25,30,36,.22), 0 2px 5px rgba(25,30,36,.12);
+  rotate: var(--tilt);
+  transition: rotate .14s, scale .14s, box-shadow .14s, background-color .25s;
+}
+/* adhesive strip */
+.paper::before { content: ""; position: absolute; inset: 0 0 auto; height: 15px; background: rgba(90,70,0,.045); }
+.note:hover .paper { box-shadow: 0 0 1px rgba(25,30,36,.25), 0 4px 10px rgba(25,30,36,.18); }
+.note.selected .paper, .note:focus-visible .paper { outline: 2px solid var(--focus); outline-offset: 3px; }
+.note.dragging { z-index: 100000 !important; cursor: grabbing; }
+.note.dragging::before { opacity: 0; }
+.note.dragging .paper {
+  rotate: calc(var(--tilt) + var(--lean, 0deg) + 1.5deg);
+  scale: 1.08;
+  box-shadow: 0 20px 28px rgba(0,0,0,.75), 0 0 16px rgba(255,255,255,.16);
+}
+
+.body {
+  position: absolute; inset: 17px 9px 8px;
+  overflow: auto; scrollbar-width: thin;
+  touch-action: none;   /* it can scroll, so it must opt out itself or touch drags get cancelled */
+  font-family: var(--hand); font-size: 16px; line-height: 1.3; color: #000;
+}
+.text { width: fit-content; max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; cursor: text; }
+.text:empty { width: 100%; }
+.text:empty::before { content: "Write a task…"; opacity: .5; }
+.note.editing .text { display: none; }
+.note textarea {
+  display: block; width: 100%; height: 100%; margin: 0; padding: 0;
+  border: 0; outline: none; resize: none; background: transparent;
+  font: inherit; color: inherit; overflow-wrap: anywhere; cursor: text;
+  user-select: text; -webkit-user-select: text; touch-action: auto; scrollbar-width: thin;
+}
+
+.del {
+  position: absolute; top: -9px; right: -9px;
+  display: grid; place-items: center; width: 24px; height: 24px; padding: 0;
+  border: 1px solid #7d848b; border-radius: 50%;
+  background: #fff; color: var(--ink); cursor: pointer;
+  opacity: 0; visibility: hidden;
+}
+.del svg { width: 10px; height: 10px; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.del:hover { background: #a11d26; border-color: #a11d26; color: #fff; }
+.note:hover .del, .note.selected .del, .note:focus-within .del { opacity: 1; visibility: visible; }
+.note.dragging .del { visibility: hidden; }
+
+body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
+
+/* ---------- Notice and dialog ---------- */
+.notice {
+  position: absolute; z-index: 8; left: 24px; right: 24px; bottom: 24px;
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  max-width: 720px; margin: 0 auto; padding: 10px 14px;
+  border: 1px solid #a11d26; border-radius: 4px; background: #fff; color: var(--ink);
+  font-size: 14px; line-height: 1.45; overflow-wrap: anywhere;
+}
+dialog { width: min(340px, calc(100vw - 32px)); padding: 20px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); box-shadow: 0 18px 44px rgba(20,25,30,.28); }
+dialog::backdrop { background: rgba(30,36,42,.32); }
+dialog h2 { margin: 0 0 6px; font-size: 18px; }
+dialog p { margin: 0 0 18px; font-size: 15px; line-height: 1.5; color: #59616a; }
+dialog button:focus-visible, .notice button:focus-visible { outline-color: #1b5fb4; }
+dialog menu { display: flex; justify-content: flex-end; gap: 8px; margin: 0; padding: 0; }
+.btn.plain { background: #fff; color: var(--ink); border-color: var(--line); }
+.btn.plain:hover { background: #f0f2f3; }
+.btn.danger { background: #a11d26; border-color: #a11d26; color: #fff; }
+.btn.danger:hover { background: #861620; }
+
+/* ---------- Smaller screens: toolbar gets its own row, board scrolls ---------- */
+@media (max-width: 760px) {
+  .toolbar { position: static; flex: none; padding: 7px 8px; margin-bottom: 8px; background: var(--board); border: 1px solid var(--line); border-radius: 2px; }
+}
+@media (pointer: coarse) {
+  .btn { min-height: 44px; }
+  .del { width: 32px; height: 32px; top: -13px; right: -13px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; }
+}
+</style>
+</head>
+<body>
+
+<main class="room">
+  <div class="board">
+    <div class="toolbar" role="toolbar" aria-label="Board tools">
+      <button type="button" class="btn" id="addBtn">+ Add Card</button>
+      <button type="button" class="btn quiet" id="clearBtn">Clear Board</button>
+    </div>
+
+    <div class="scroller" id="scroller">
+      <div class="surface" id="surface">
+        <h1 class="title-row ink" data-ink="Kanban" aria-label="Kanban"></h1>
+        <svg class="rule" viewBox="0 0 1000 10" preserveAspectRatio="none" aria-hidden="true"><path d="M6 4 C150 3.2 300 6.4 470 5.2 S820 5.6 994 7"/></svg>
+
+        <div class="columns">
+          <div class="heads">
+            <h2 class="head"><span class="ink" data-ink="To Do" role="img" aria-label="To Do"></span><span class="count" data-count="todo"></span></h2>
+            <h2 class="head"><span class="ink" data-ink="In Progress" role="img" aria-label="In Progress"></span><span class="count" data-count="progress"></span></h2>
+            <h2 class="head"><span class="ink" data-ink="Done" role="img" aria-label="Done"></span><span class="count" data-count="done"></span></h2>
+          </div>
+          <svg class="rule" viewBox="0 0 1000 10" preserveAspectRatio="none" aria-hidden="true"><path d="M3 5.8 C180 4.4 320 4 500 5 S830 6.6 997 5.4"/></svg>
+          <div class="workspace">
+            <div class="col" data-col="todo"><p class="hint" id="hint">Double-click or double-tap here to add your first note.</p></div>
+            <div class="col" data-col="progress"></div>
+            <div class="col" data-col="done"></div>
+          </div>
+          <svg class="divider one" viewBox="0 0 10 1000" preserveAspectRatio="none" aria-hidden="true"><path d="M5.6 0 C4 190 6.4 380 5 560 S4 850 4.6 1000"/></svg>
+          <svg class="divider two" viewBox="0 0 10 1000" preserveAspectRatio="none" aria-hidden="true"><path d="M4.4 0 C6 210 3.8 400 5.2 610 S6 870 5.4 1000"/></svg>
+        </div>
+
+        <div id="layer"></div>
+      </div>
+    </div>
+
+    <div class="notice" id="notice" role="alert" hidden>
+      <span id="noticeText"></span>
+      <button type="button" class="btn plain" id="noticeClose">Dismiss</button>
+    </div>
+    <span class="cap tl"></span><span class="cap tr"></span><span class="cap bl"></span><span class="cap br"></span>
+  </div>
+  <div class="tray" aria-hidden="true"><i class="marker a"></i><i class="marker red b"></i><i class="eraser"></i></div>
+</main>
+
+<dialog id="confirmDialog" aria-labelledby="confirmTitle">
+  <form method="dialog">
+    <h2 id="confirmTitle">Clear the board?</h2>
+    <p id="confirmText"></p>
+    <menu>
+      <button class="btn plain" value="keep" autofocus>Keep notes</button>
+      <button class="btn danger" value="clear">Clear board</button>
+    </menu>
+  </form>
+</dialog>
+
+<script>
+(() => {
+'use strict';
+
+/* =====================================================================
+   Settings and state
+   A card is: { id, text, color, column, x, y, tilt, z }
+   x and y are fractions (0 to 1) of the free space inside the card's
+   column, so a layout survives window resizing.
+   ===================================================================== */
+const STORAGE_KEY = 'kanban.board.v1';
+const SCHEMA_VERSION = 1;
+const COLUMNS = ['todo', 'progress', 'done'];
+const COLUMN_NAMES = { todo: 'To Do', progress: 'In Progress', done: 'Done' };
+const GAP = 8;                       // space kept between a note and a column edge
+// The column a note is in decides its paper color.
+const COLUMN_COLORS = { todo: 'blue', progress: 'yellow', done: 'green' };
+
+const $ = (selector) => document.querySelector(selector);
+const scroller = $('#scroller');
+const surface = $('#surface');
+const layer = $('#layer');
+const colEls = Object.fromEntries(COLUMNS.map((id) => [id, $(`.col[data-col="${id}"]`)]));
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+
+let state = { cards: [] };
+const noteEls = new Map();           // card id -> element
+let metrics = null;                  // column rectangles, relative to the surface
+let selectedId = null;
+let editing = null;                  // { id, el, input, original }
+let press = null;                    // pointer currently held on a note
+let topZ = 0;
+let canSave = true;
+let saveFailed = false;
+let lastNoteSize = 0;
+
+const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
+const getCard = (id) => state.cards.find((c) => c.id === id);
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+
+/* =====================================================================
+   Persistence (localStorage)
+   ===================================================================== */
+function showNotice(message) {
+  $('#noticeText').textContent = message;
+  $('#notice').hidden = false;
+}
+$('#noticeClose').addEventListener('click', () => { $('#notice').hidden = true; });
+
+// Keep a copy of unreadable data before anything can overwrite it.
+function backUp(raw) {
+  try {
+    const prefix = STORAGE_KEY + '.backup-';
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key.startsWith(prefix) && localStorage.getItem(key) === raw) return key;
+    }
+    const key = prefix + Date.now();
+    localStorage.setItem(key, raw);
+    return key;
+  } catch (err) {
+    return null;
+  }
+}
+
+function cleanCard(c) {
+  if (!c || typeof c !== 'object') return null;
+  const num = (v, min, max, fallback) => (Number.isFinite(v) ? clamp(v, min, max) : fallback);
+  const column = COLUMNS.includes(c.column) ? c.column : 'todo';
+  return {
+    id: typeof c.id === 'string' && c.id ? c.id : newId(),
+    text: typeof c.text === 'string' ? c.text : '',
+    color: COLUMN_COLORS[column],
+    column,
+    x: num(c.x, 0, 1, 0),
+    y: num(c.y, 0, 1, 0),
+    tilt: num(c.tilt, -4, 4, 0),
+    z: num(c.z, 0, Number.MAX_SAFE_INTEGER, 0)
+  };
+}
+
+function readSaved(raw) {
+  let data = null;
+  try { data = JSON.parse(raw); } catch (err) { /* handled below */ }
+
+  if (data && data.version > SCHEMA_VERSION) {
+    canSave = false;
+    showNotice('These notes were saved by a newer version of this board. They have been left untouched, and changes made here will not be saved.');
+    return;
+  }
+
+  const list = data && Array.isArray(data.cards) ? data.cards : null;
+  const cards = list ? list.map(cleanCard).filter(Boolean) : [];
+
+  if (!list || cards.length < list.length) {
+    const key = backUp(raw);
+    canSave = Boolean(key);
+    showNotice(key
+      ? `Some saved data could not be read. A copy of the original is kept in localStorage under “${key}”.`
+      : 'Saved data could not be read or backed up. It will not be overwritten, so changes made here will not be saved.');
+  }
+
+  const seen = new Set();
+  cards.forEach((c) => { if (seen.has(c.id)) c.id = newId(); seen.add(c.id); });
+  state = { cards };
+}
+
+function load() {
+  let raw;
+  try {
+    raw = localStorage.getItem(STORAGE_KEY);
+  } catch (err) {
+    canSave = false;
+    showNotice('This browser is blocking storage, so your notes will be lost when you close the page.');
+    return;
+  }
+  try {
+    localStorage.setItem(STORAGE_KEY + '.probe', '1');
+    localStorage.removeItem(STORAGE_KEY + '.probe');
+  } catch (err) {
+    showNotice('Browser storage is full or read-only, so new changes may not be saved.');
+  }
+  if (raw !== null) readSaved(raw);
+}
+
+// Called after every change. Nothing is written just by opening the page.
+function save() {
+  if (!canSave) return;
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: SCHEMA_VERSION, cards: state.cards }));
+    if (saveFailed) { saveFailed = false; $('#notice').hidden = true; }
+  } catch (err) {
+    saveFailed = true;
+    showNotice('Your last change could not be saved. Browser storage is full or blocked.');
+  }
+}
+
+/* =====================================================================
+   Layout: turn stored fractions into pixels
+   ===================================================================== */
+function measure() {
+  const origin = surface.getBoundingClientRect();
+  metrics = {};
+  for (const id of COLUMNS) {
+    const r = colEls[id].getBoundingClientRect();
+    metrics[id] = { left: r.left - origin.left, top: r.top - origin.top, width: r.width, height: r.height };
+  }
+}
+
+// The area a note's top-left corner may occupy inside one column.
+function range(column, size) {
+  const c = metrics[column];
+  return {
+    x: c.left + GAP,
+    y: c.top + GAP,
+    w: Math.max(0, c.width - size - GAP * 2),
+    h: Math.max(0, c.height - size - GAP * 2)
+  };
+}
+
+function moveNote(el, x, y) {
+  el._x = x;
+  el._y = y;
+  el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+}
+
+function place(card, el) {
+  const r = range(card.column, el.offsetWidth);
+  moveNote(el, r.x + card.x * r.w, r.y + card.y * r.h);
+}
+
+function layout() {
+  surface.style.setProperty('--title-w', `${scroller.clientWidth - 56}px`);
+  measure();
+  let size = 0;
+  for (const card of state.cards) {
+    const el = noteEls.get(card.id);
+    if (!el) continue;
+    size = el.offsetWidth;
+    if (press && press.dragging && press.id === card.id) continue;
+    el.classList.remove('settle');
+    place(card, el);
+  }
+  if (size && size !== lastNoteSize) {
+    lastNoteSize = size;
+    noteEls.forEach(fitText);
+  }
+}
+
+/* =====================================================================
+   Rendering
+   ===================================================================== */
+// Shrink the handwriting until it fits the paper (it scrolls below 11px).
+function fitText(el) {
+  const body = el.querySelector('.body');
+  const box = el.querySelector('textarea') || body;
+  let size = 16;
+  body.style.fontSize = size + 'px';
+  while (size > 11 && box.scrollHeight > box.clientHeight) {
+    size -= 0.5;
+    body.style.fontSize = size + 'px';
+  }
+}
+
+function paint(card, el) {
+  el.dataset.color = card.color;
+  el.style.zIndex = card.z;
+  el.style.setProperty('--tilt', card.tilt + 'deg');
+  el.querySelector('.text').textContent = card.text;
+  el.setAttribute('aria-label', `Note in ${COLUMN_NAMES[card.column]}: ${card.text || 'empty'}. Press Enter to edit.`);
+}
+
+function createNote(card) {
+  const el = document.createElement('article');
+  el.className = 'note';
+  el.tabIndex = 0;
+  el.dataset.id = card.id;
+  el.innerHTML =
+    '<div class="paper">' +
+      '<div class="body"><div class="text"></div></div>' +
+      '<button type="button" class="del" aria-label="Delete note" title="Delete note">' +
+        '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7"/></svg>' +
+      '</button>' +
+    '</div>';
+  paint(card, el);
+  layer.appendChild(el);
+  noteEls.set(card.id, el);
+
+  el.addEventListener('pointerdown', onNoteDown);
+  el.addEventListener('focus', () => select(el.dataset.id));
+  el.addEventListener('keydown', (e) => {
+    if (e.target === el && e.key === 'Enter') { e.preventDefault(); startEdit(el.dataset.id); }
+  });
+  el.addEventListener('dblclick', (e) => {
+    if (!e.target.closest('.del, textarea')) startEdit(el.dataset.id);
+  });
+  el.querySelector('.del').addEventListener('click', () => deleteCard(el.dataset.id));
+  fitText(el);
+  return el;
+}
+
+function refreshChrome() {
+  for (const id of COLUMNS) {
+    $(`[data-count="${id}"]`).textContent = state.cards.filter((c) => c.column === id).length;
+  }
+  $('#hint').hidden = state.cards.length > 0;
+  $('#clearBtn').disabled = state.cards.length === 0;
+}
+
+function rebuild() {
+  noteEls.forEach((el) => el.remove());
+  noteEls.clear();
+  selectedId = null;
+  state.cards.sort((a, b) => a.z - b.z).forEach((c, i) => { c.z = i + 1; });
+  topZ = state.cards.length;
+  measure();
+  state.cards.forEach(createNote);
+  refreshChrome();
+  layout();
+}
+
+function select(id) {
+  if (selectedId && noteEls.has(selectedId)) noteEls.get(selectedId).classList.remove('selected');
+  selectedId = id;
+  if (id && noteEls.has(id)) noteEls.get(id).classList.add('selected');
+  refreshChrome();
+}
+
+/* =====================================================================
+   Creating, editing, deleting
+   ===================================================================== */
+// First empty-looking place in To Do, scanning left to right, top to bottom.
+function findSpot(card, size) {
+  const r = range('todo', size);
+  const others = state.cards
+    .filter((c) => c.column === 'todo' && c !== card)
+    .map((c) => ({ x: c.x * r.w, y: c.y * r.h }));
+  const step = size + 14;
+  const perRow = Math.floor(r.w / step) + 1;
+  const rows = Math.floor(r.h / step) + 1;
+  const inset = Math.max(0, (r.w - (perRow - 1) * step) / 2);
+  let spot = null;
+
+  for (let row = 0; row < rows && !spot; row++) {
+    for (let col = 0; col < perRow && !spot; col++) {
+      const x = inset + col * step;
+      const y = 8 + row * step;
+      if (!others.some((o) => Math.abs(o.x - x) < size * 0.7 && Math.abs(o.y - y) < size * 0.7)) spot = { x, y };
+    }
+  }
+  // Column full: overlap, offset so every note stays reachable.
+  if (!spot) spot = { x: (others.length * 37) % (r.w + 1), y: (others.length * 53) % (r.h + 1) };
+
+  const jitter = () => Math.random() * 10 - 5;
+  return {
+    x: r.w ? clamp((spot.x + jitter()) / r.w, 0, 1) : 0,
+    y: r.h ? clamp((spot.y + jitter()) / r.h, 0, 1) : 0
+  };
+}
+
+// Fractions that centre a note on a point of the screen, kept inside To Do.
+function spotAt(point, size) {
+  const origin = surface.getBoundingClientRect();
+  const r = range('todo', size);
+  return {
+    x: r.w ? clamp((point.clientX - origin.left - size / 2 - r.x) / r.w, 0, 1) : 0,
+    y: r.h ? clamp((point.clientY - origin.top - size / 2 - r.y) / r.h, 0, 1) : 0
+  };
+}
+
+// `at` is the double-tap that asked for the note; without it, use the first free spot.
+function addCard(at) {
+  finishEdit();
+  const card = {
+    id: newId(), text: '', color: COLUMN_COLORS.todo, column: 'todo', x: 0, y: 0,
+    tilt: Math.round((Math.random() * 5 - 2.5) * 10) / 10,
+    z: ++topZ
+  };
+  state.cards.push(card);
+  const el = createNote(card);
+  Object.assign(card, at ? spotAt(at, el.offsetWidth) : findSpot(card, el.offsetWidth));
+  place(card, el);
+  save();
+  startEdit(card.id);
+}
+
+function startEdit(id) {
+  if (editing && editing.id === id) return;
+  finishEdit();
+  const card = getCard(id);
+  const el = noteEls.get(id);
+  if (!card || !el) return;
+  select(id);
+
+  const input = document.createElement('textarea');
+  input.value = card.text;
+  input.placeholder = 'Write a task…';
+  input.setAttribute('aria-label', 'Task description. Enter saves, Shift and Enter adds a line.');
+  el.querySelector('.body').appendChild(input);
+  el.classList.add('editing');
+  editing = { id, el, input, original: card.text };
+
+  input.addEventListener('input', () => {
+    card.text = input.value;          // saved on every keystroke, so closing the tab loses nothing
+    fitText(el);
+    save();
+  });
+  input.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    const commit = e.key === 'Enter' && !e.shiftKey && !e.isComposing;
+    if (!commit && e.key !== 'Escape') return;
+    e.preventDefault();
+    finishEdit(e.key === 'Escape');
+    el.focus({ preventScroll: true });
+  });
+  input.addEventListener('blur', () => { if (editing && editing.input === input) finishEdit(); });
+
+  el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  input.focus({ preventScroll: true });
+  input.setSelectionRange(input.value.length, input.value.length);
+  fitText(el);
+}
+
+function finishEdit(cancel = false) {
+  if (!editing) return;
+  const { id, el, input, original } = editing;
+  editing = null;
+  const card = getCard(id);
+  if (card) card.text = cancel ? original : input.value.trimEnd();
+  input.remove();
+  el.classList.remove('editing');
+  if (card) { paint(card, el); fitText(el); save(); }
+}
+
+function deleteCard(id) {
+  finishEdit();
+  state.cards = state.cards.filter((c) => c.id !== id);
+  if (noteEls.has(id)) noteEls.get(id).remove();
+  noteEls.delete(id);
+  if (selectedId === id) selectedId = null;
+  refreshChrome();
+  save();
+}
+
+/* =====================================================================
+   Drag and drop (pointer events: mouse, touch and pen)
+   ===================================================================== */
+function onNoteDown(e) {
+  if (press || e.button !== 0) return;
+  if (e.target.closest('.del, textarea')) return;   // let the control or the editor have it
+  const el = e.currentTarget;
+  const card = getCard(el.dataset.id);
+  e.preventDefault();                               // no text selection while dragging
+  finishEdit();
+
+  card.z = ++topZ;
+  el.style.zIndex = card.z;
+  select(card.id);
+  el.focus({ preventScroll: true });
+  save();
+
+  const origin = surface.getBoundingClientRect();
+  el.classList.remove('settle');
+  press = {
+    id: card.id, el, pointerId: e.pointerId,
+    startX: e.clientX, startY: e.clientY, x: e.clientX, y: e.clientY, lastX: e.clientX,
+    grabX: e.clientX - origin.left - el._x,
+    grabY: e.clientY - origin.top - el._y,
+    slop: e.pointerType === 'mouse' ? 4 : 8,        // movement before a press becomes a drag
+    onText: Boolean(e.target.closest('.text')),
+    time: performance.now(),
+    dragging: false, lean: 0, frame: 0
+  };
+  window.addEventListener('pointermove', onPointerMove);
+  window.addEventListener('pointerup', onPointerUp);
+  window.addEventListener('pointercancel', onPointerUp);
+}
+
+function columnAt(centreX) {
+  return COLUMNS.find((id) => centreX < metrics[id].left + metrics[id].width) || 'done';
+}
+
+function highlight(column) {
+  for (const id of COLUMNS) colEls[id].classList.toggle('over', id === column);
+}
+
+// Move the held note with the pointer, never past the edge of the whiteboard.
+function followPointer() {
+  const origin = surface.getBoundingClientRect();
+  const size = press.el.offsetWidth;
+  const x = clamp(press.x - origin.left - press.grabX, GAP, origin.width - size - GAP);
+  const y = clamp(press.y - origin.top - press.grabY, GAP, origin.height - size - GAP);
+  moveNote(press.el, x, y);
+  highlight(columnAt(x + size / 2));
+}
+
+// Runs each frame during a drag: paper sway, and scrolling near an edge.
+function dragFrame() {
+  if (!press || !press.dragging) return;
+  const speed = press.x - press.lastX;
+  press.lastX = press.x;
+  if (!reducedMotion.matches) {
+    press.lean += (clamp(speed * 0.4, -7, 7) - press.lean) * 0.18;
+    press.el.style.setProperty('--lean', press.lean.toFixed(2) + 'deg');
+  }
+
+  const r = scroller.getBoundingClientRect();
+  const EDGE = 44;
+  const dx = press.x < r.left + EDGE ? -12 : press.x > r.right - EDGE ? 12 : 0;
+  const dy = press.y < r.top + EDGE ? -12 : press.y > r.bottom - EDGE ? 12 : 0;
+  if (dx || dy) {
+    const before = scroller.scrollLeft + ':' + scroller.scrollTop;
+    scroller.scrollBy(dx, dy);
+    if (before !== scroller.scrollLeft + ':' + scroller.scrollTop) followPointer();
+  }
+  press.frame = requestAnimationFrame(dragFrame);
+}
+
+function onPointerMove(e) {
+  if (!press || e.pointerId !== press.pointerId) return;
+  if (e.pointerType === 'mouse' && e.buttons === 0) { endPress(); return; }  // released outside the window
+  press.x = e.clientX;
+  press.y = e.clientY;
+  if (!press.dragging) {
+    if (Math.hypot(press.x - press.startX, press.y - press.startY) < press.slop) return;
+    press.dragging = true;
+    press.el.classList.add('dragging');
+    document.body.classList.add('is-dragging');
+    press.frame = requestAnimationFrame(dragFrame);
+  }
+  followPointer();
+}
+
+function onPointerUp(e) {
+  if (!press || e.pointerId !== press.pointerId) return;
+  if (e.type === 'pointerup') {
+    press.x = e.clientX;
+    press.y = e.clientY;
+    if (press.dragging) followPointer();
+  }
+  endPress({ click: e.type === 'pointerup' });
+}
+
+function endPress({ cancel = false, click = false } = {}) {
+  if (!press) return;
+  const p = press;
+  press = null;
+  window.removeEventListener('pointermove', onPointerMove);
+  window.removeEventListener('pointerup', onPointerUp);
+  window.removeEventListener('pointercancel', onPointerUp);
+
+  if (!p.dragging) {
+    // A quick click on the writing starts editing.
+    if (click && p.onText && performance.now() - p.time < 600) startEdit(p.id);
+    return;
+  }
+
+  cancelAnimationFrame(p.frame);
+  document.body.classList.remove('is-dragging');
+  highlight(null);
+  p.el.classList.remove('dragging');
+  p.el.classList.add('settle');
+  p.el.style.removeProperty('--lean');
+
+  const card = getCard(p.id);
+  if (!card) return;
+  if (!cancel) drop(card, p.el);
+  else place(card, p.el);
+}
+
+// Record where the note was let go: which column, and where inside it.
+function drop(card, el) {
+  const size = el.offsetWidth;
+  card.column = columnAt(el._x + size / 2);
+  card.color = COLUMN_COLORS[card.column];
+  const r = range(card.column, size);
+  card.x = r.w ? clamp((el._x - r.x) / r.w, 0, 1) : 0;
+  card.y = r.h ? clamp((el._y - r.y) / r.h, 0, 1) : 0;
+  paint(card, el);
+  place(card, el);
+  refreshChrome();
+  save();
+}
+
+/* =====================================================================
+   Toolbar, dialog and page events
+   ===================================================================== */
+$('#addBtn').addEventListener('click', () => addCard());
+
+// Double-tap (or double-click) on empty space in To Do adds a note there.
+// Built on `click`, which works for mouse and touch and is not fired by a swipe.
+let lastTap = null;
+colEls.todo.addEventListener('click', (e) => {
+  const second = lastTap && e.timeStamp - lastTap.time < 400 &&
+    Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 30;
+  lastTap = second ? null : { time: e.timeStamp, x: e.clientX, y: e.clientY };
+  if (second) addCard(e);
+});
+
+const dialog = $('#confirmDialog');
+$('#clearBtn').addEventListener('click', () => {
+  finishEdit();
+  const n = state.cards.length;
+  if (!n) return;
+  $('#confirmText').textContent = `This removes ${n === 1 ? 'the 1 note' : `all ${n} notes`} and cannot be undone.`;
+  dialog.returnValue = '';            // so that pressing Escape never counts as "clear"
+  dialog.showModal();
+});
+dialog.addEventListener('close', () => {
+  if (dialog.returnValue !== 'clear') return;
+  state.cards = [];
+  rebuild();
+  save();
+});
+
+// Clicking away saves the open editor and clears the selection.
+document.addEventListener('pointerdown', (e) => {
+  if (e.target.closest('.toolbar')) return;
+  if (editing && !editing.el.contains(e.target)) finishEdit();
+  if (!e.target.closest('.note, dialog')) select(null);
+}, true);
+
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || dialog.open) return;
+  if (press && press.dragging) endPress({ cancel: true });
+  else select(null);
+});
+
+window.addEventListener('blur', () => endPress());
+window.addEventListener('pagehide', () => { endPress(); finishEdit(); });
+
+// Another tab saved: show its version so this tab cannot overwrite it with old data.
+window.addEventListener('storage', (e) => {
+  if (e.key !== STORAGE_KEY || e.newValue === null) return;
+  endPress({ cancel: true });
+  if (editing) { const { input } = editing; editing = null; input.remove(); }
+  canSave = true;
+  readSaved(e.newValue);
+  rebuild();
+});
+
+/* =====================================================================
+   Hand-lettered headings, drawn as SVG strokes so no font is needed
+   ===================================================================== */
+const GLYPHS = {   // letter: [width, path]
+  K: [27, 'M3 1C3.5 14 2.5 27 3 40M25 1C19 9 11 17 4 23M11 18C16 25 20 32 26 39'],
+  D: [28, 'M4 2C5 14 3 28 4 40M2 3C15 0 27 8 27 20C27 32 16 41 3 39'],
+  I: [8,  'M4 1C4.5 14 3.5 28 4 40'],
+  P: [24, 'M4 2C5 15 3 28 4 40M3 3C14 0 23 3 23 12C22 21 13 23 4 22'],
+  T: [27, 'M1 3C9 2 18 2.5 26 1M14 3C13 15 14 28 13.5 40'],
+  a: [21, 'M17 21C13 15 3 17 2.5 29C2 39 12 43 17.5 33M18 18C17 26 16 35 20 39'],
+  b: [21, 'M4 1C4 14 3 28 4 40M4 26C9 15 20 18 19.5 29C19 40 9 43 4 35'],
+  e: [20, 'M3 29C9 29 14 28 18 26C18 19 13 17 9 18C4 19 2 24 2.5 30C4 40 12 43 19 36'],
+  g: [20, 'M17 21C13 15 3 17 2.5 28C3 38 12 41 17 32M18 17C18 30 19 44 15 49C11 54 5 52 3 48'],
+  n: [20, 'M3 18C4 25 3 33 3 40M3 27C7 18 17 14 17.5 24C18 29 17 35 18 39'],
+  o: [20, 'M11 17C5 17 2 23 2 29C2 36 6 40 11 40C16 40 19 35 19 28C19 21 15 16 9 18'],
+  r: [14, 'M3 18C4 26 3 33 3 40M3 28C5 21 9 17 14 18'],
+  s: [16, 'M14 20C11 15 3 17 3.5 23C4 28 15 28 14.5 34C14 41 6 42 1 37']
+};
+function drawLettering() {
+  const lift = [0, -0.8, 0.7, -0.4, 0.9, -0.6, 0.3];
+  const lean = [-1.4, 0.9, -0.5, 1.5, -1, 0.6, -0.2];
+  document.querySelectorAll('[data-ink]').forEach((host) => {
+    let x = 3;
+    let paths = '';
+    [...host.dataset.ink].forEach((ch, i) => {
+      if (ch === ' ') { x += 11; return; }
+      const [w, d] = GLYPHS[ch];
+      paths += `<path d="${d}" transform="translate(${x} ${lift[i % 7]}) rotate(${lean[i % 7]} ${w / 2} 28)"/>`;
+      x += w + 6;
+    });
+    host.innerHTML = `<svg viewBox="0 -5 ${x - 1} 61" aria-hidden="true">${paths}</svg>`;
+  });
+}
+
+/* =====================================================================
+   Start
+   ===================================================================== */
+drawLettering();
+load();
+rebuild();
+new ResizeObserver(layout).observe(surface);
+new ResizeObserver(layout).observe(scroller);
+window.addEventListener('resize', layout);
+})();
+</script>
+</body>
+</html>
